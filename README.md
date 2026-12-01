@@ -7,9 +7,19 @@
 
 <!-- mcp-name: io.github.Oleg67/halflife-mcp -->
 
-**Agent memory that forgets on purpose.** Memories fade unless used, inferences stay provisional
-until confirmed, and corrections supersede instead of overwriting, all in plain Markdown files
-on your own machine.
+Coding agents start every session knowing nothing about your preferences, your project's
+workflows or what was decided last week. Memory tools that just keep adding notes fill up with
+stale, unverified claims.
+
+- **Remembers across sessions and clients:** preferences, workflows, facts and past tasks.
+- **Forgets on purpose:** memories fade by half-life unless used; faded ones are archived, not
+  silently deleted.
+- **Doesn't trust guesses:** inferred memories stay hidden until confirmed.
+- **Corrects without losing history:** a correction supersedes the old memory, which is archived
+  with a link to its replacement.
+- **Stays yours:** plain Markdown files on your machine; no account, no cloud, no telemetry;
+  forget deletes for real.
+- **Works with any MCP client:** Claude Code, Claude Desktop, Cursor, Zed, VS Code.
 
 ![A preference is stored, corrected, and the old version archived with a link to its replacement](https://raw.githubusercontent.com/Oleg67/halflife-mcp/main/assets/demo.gif)
 
