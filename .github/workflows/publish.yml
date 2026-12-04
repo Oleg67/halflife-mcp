@@ -1,6 +1,8 @@
 # Publishes to PyPI when a GitHub release is published, using PyPI trusted publishing
 # (OIDC): no API token is stored in GitHub. The PyPI project must list this repository,
-# this workflow file and the `pypi` environment as a trusted publisher.
+# this workflow file and the `pypi` environment as a trusted publisher. The upload carries
+# provenance attestations, and server.json is then published to the official MCP Registry
+# (GitHub OIDC login, which may publish io.github.Oleg67/* names).
 name: Publish to PyPI
 
 on:
@@ -32,5 +34,30 @@ jobs:
         run: |
           version=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
           test "${GITHUB_REF_NAME#v}" = "$version" || { echo "tag $GITHUB_REF_NAME != version $version"; exit 1; }
+          for v in $(jq -r '.version, .packages[].version' server.json) $(jq -r .version plugin/.claude-plugin/plugin.json); do
+            test "$v" = "$version" || { echo "server.json/plugin.json version $v != $version"; exit 1; }
+          done
       - run: uv build
-      - run: uv publish --trusted-publishing always
+      - uses: pypa/gh-action-pypi-publish@release/v1  # attestations are on by default
+
+  registry:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait until PyPI serves the new version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for i in $(seq 30); do
+            curl -fsS --max-time 10 "https://pypi.org/pypi/halflife-mcp/$version/json" >/dev/null && exit 0
+            sleep 10
+          done
+          echo "halflife-mcp $version not on PyPI after 5 minutes"; exit 1
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL --max-time 60 "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
