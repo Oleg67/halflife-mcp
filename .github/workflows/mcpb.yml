@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ github.event.release.tag_name || github.ref }}  # by hand: the bundle files on main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
