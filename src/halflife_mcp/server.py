@@ -18,13 +18,20 @@ import argparse
 import json
 import os
 import sys
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from . import recall as _recall
 from .store import KINDS, Store, scope_dir_name, scope_key
+
+Scope = Annotated[str | None, Field(
+    description="Absolute project path (normalized to its git root), or omit / 'global' for "
+                "memories that apply everywhere. Project scopes include global memories.")]
+MemoryId = Annotated[str, Field(
+    description="Memory id as returned by recall, brief or list, e.g. 'global/use-uv-not-pip'.")]
 
 INSTRUCTIONS = """\
 Long-term memory that persists across conversations on this computer. Five kinds:
@@ -58,8 +65,10 @@ are refused.
 
 def create_server(get_store: Callable[[], Store]) -> MCPServer:
     mcp = MCPServer("halflife", instructions=INSTRUCTIONS)
-    ro = ToolAnnotations(read_only_hint=True, open_world_hint=False)
-    write = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
+    ro = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
+                         open_world_hint=False)
+    write = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
+                            open_world_hint=False)
     maintained = False
 
     def write_store() -> Store:
@@ -73,16 +82,23 @@ def create_server(get_store: Callable[[], Store]) -> MCPServer:
         return store
 
     @mcp.tool(annotations=ro)
-    def memory_brief(scope: str | None = None) -> dict[str, Any]:
+    def memory_brief(scope: Scope = None) -> dict[str, Any]:
         """What to know before starting work: the top preferences (up to 8) and procedures
         (6), the strongest facts (5) and the most recent episodes (3) for this scope (plus
         global). Bodies are clipped; use memory_get for a full memory."""
         return _recall.brief(get_store(), scope)
 
     @mcp.tool(annotations=ro)
-    def memory_recall(query: str, scope: str | None = None, k: int = 5,
-                      kinds: list[str] | None = None,
-                      include_provisional: bool = False) -> dict[str, Any]:
+    def memory_recall(
+            query: Annotated[str, Field(description="Short description of the task or question; "
+                                        "names of files, tools and projects help.")],
+            scope: Scope = None,
+            k: Annotated[int, Field(description="Maximum number of results.")] = 5,
+            kinds: Annotated[list[str] | None, Field(
+                description="Memory kinds to search (preference, procedural, fact, episodic, "
+                            "trace). Default: all except trace.")] = None,
+            include_provisional: Annotated[bool, Field(
+                description="Also return unconfirmed (provisional) memories.")] = False) -> dict[str, Any]:
         """Search memory with hybrid keyword + vector + graph ranking. `query`: a short
         description of the task or question (names of files, tools and projects help).
         `kinds` defaults to all except trace. Returns the best matches, best first, with the
@@ -91,12 +107,30 @@ def create_server(get_store: Callable[[], Store]) -> MCPServer:
         return {"query": query, "scope": scope_key(scope), "results": hits}
 
     @mcp.tool(annotations=write)
-    def memory_remember(kind: str, content: str, scope: str | None = None,
-                        description: str | None = None, name: str | None = None,
-                        provisional: bool = False, contradicts: str | None = None,
-                        entities: list[dict] | None = None,
-                        relations: list[dict] | None = None,
-                        source: str | None = None, confidence: float | None = None) -> dict[str, Any]:
+    def memory_remember(
+            kind: Annotated[str, Field(
+                description="preference | procedural | fact | episodic | trace")],
+            content: Annotated[str, Field(description="The memory itself, short.")],
+            scope: Scope = None,
+            description: Annotated[str | None, Field(
+                description="One keyword-rich line used for matching; defaults to the first "
+                            "line of content.")] = None,
+            name: Annotated[str | None, Field(
+                description="File name slug; generated from the description if omitted.")] = None,
+            provisional: Annotated[bool, Field(
+                description="True when inferred rather than stated by the user; stays hidden "
+                            "until reinforced.")] = False,
+            contradicts: Annotated[str | None, Field(
+                description="Id of a memory this one replaces; the old one is archived as "
+                            "superseded.")] = None,
+            entities: Annotated[list[dict] | None, Field(
+                description='Things the memory is about: [{"name", "type"}].')] = None,
+            relations: Annotated[list[dict] | None, Field(
+                description='Relations between those entities: [{"src", "rel", "dst"}].')] = None,
+            source: Annotated[str | None, Field(
+                description="Where it came from (URL, file path).")] = None,
+            confidence: Annotated[float | None, Field(
+                description="0-1; defaults by kind and provisional flag.")] = None) -> dict[str, Any]:
         """Store one memory. kind: preference | procedural | fact | episodic | trace.
         content: the memory itself, short (for preference/procedural include why and how to
         apply). description: one keyword-rich line (used for matching; defaults to the first
@@ -113,26 +147,33 @@ def create_server(get_store: Callable[[], Store]) -> MCPServer:
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False,
                                           idempotent_hint=False, open_world_hint=False))
-    def memory_reinforce(id: str) -> dict[str, Any]:
+    def memory_reinforce(id: MemoryId) -> dict[str, Any]:
         """A memory was confirmed or proved useful: raises its confidence, resets its decay
         and activates it if provisional."""
         return write_store().reinforce(id)
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True,
-                                          open_world_hint=False))
-    def memory_forget(id: str) -> dict[str, Any]:
+                                          idempotent_hint=True, open_world_hint=False))
+    def memory_forget(id: MemoryId) -> dict[str, Any]:
         """Permanently delete a memory (file, graph, archived copy, index). Only when the user
         asks to forget something."""
         return write_store().forget(id)
 
     @mcp.tool(annotations=ro)
-    def memory_get(id: str) -> dict[str, Any]:
-        """One memory in full, with its metadata and graph."""
+    def memory_get(id: MemoryId) -> dict[str, Any]:
+        """One memory in full: body, kind, status, confidence, decay strength, scope, source
+        and its entities and relations. Use after recall or brief when the clipped text is
+        not enough. Read-only."""
         return get_store().get(id)
 
     @mcp.tool(annotations=ro)
-    def memory_list(scope: str | None = None, kind: str | None = None,
-                    status: str = "active", limit: int = 50) -> dict[str, Any]:
+    def memory_list(
+            scope: Scope = None,
+            kind: Annotated[str | None, Field(
+                description="Only this kind (preference, procedural, fact, episodic, "
+                            "trace).")] = None,
+            status: Annotated[str, Field(description="active | provisional")] = "active",
+            limit: Annotated[int, Field(description="Maximum number listed (1-500).")] = 50) -> dict[str, Any]:
         """List memories of a scope (plus global), newest first. status: active |
         provisional. Use when the user asks what you remember."""
         store = get_store()
@@ -150,8 +191,8 @@ def create_server(get_store: Callable[[], Store]) -> MCPServer:
 
     @mcp.tool(annotations=ro)
     def memory_stats() -> dict[str, Any]:
-        """Counts per scope, kind and status; where the data lives; whether vector search
-        is on."""
+        """Health overview: memory counts per scope, kind and status, the data directory,
+        vector/entity/relation counts and whether vector search is on. Takes no arguments. Read-only."""
         store = get_store()
         store.sync()
         return store.stats()
