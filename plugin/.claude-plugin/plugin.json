@@ -1,0 +1,13 @@
+{
+  "name": "halflife",
+  "version": "0.1.6",
+  "description": "Long-term memory across sessions: the halflife-mcp server plus a skill that makes Claude check memory at the start of a task and save your corrections. Memories are local Markdown files that fade by half-life unless used.",
+  "author": {
+    "name": "Oleg67",
+    "url": "https://github.com/Oleg67"
+  },
+  "homepage": "https://github.com/Oleg67/halflife-mcp",
+  "repository": "https://github.com/Oleg67/halflife-mcp",
+  "license": "Apache-2.0",
+  "keywords": ["memory", "mcp", "long-term-memory", "local-first"]
+}

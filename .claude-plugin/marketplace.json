@@ -1,0 +1,18 @@
+{
+  "name": "halflife",
+  "owner": {
+    "name": "Oleg67",
+    "url": "https://github.com/Oleg67"
+  },
+  "metadata": {
+    "description": "Local long-term memory for Claude Code that forgets on purpose."
+  },
+  "plugins": [
+    {
+      "name": "halflife",
+      "source": "./plugin",
+      "description": "Long-term memory across sessions: the halflife-mcp server plus a skill that makes Claude check memory at the start of a task and save your corrections.",
+      "category": "productivity"
+    }
+  ]
+}

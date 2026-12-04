@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "halflife": {
+      "command": "uvx",
+      "args": ["halflife-mcp"]
+    }
+  }
+}

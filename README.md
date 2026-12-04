@@ -45,19 +45,44 @@ silently deleted. Inferred memories stay *provisional* (hidden) until confirmed.
 
 You need [uv](https://docs.astral.sh/uv/). Then add the server to your client.
 
-**Claude Code**
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_halflife-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=halflife&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22halflife-mcp%22%5D%7D)
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=halflife&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJoYWxmbGlmZS1tY3AiXX0=)
+
+**Claude Code plugin** (server plus a skill that makes Claude check memory at the start of a
+task and save your corrections):
+
+```
+/plugin install halflife --marketplace Oleg67/halflife-mcp
+```
+
+**Claude Code, server only**
 
 ```bash
-claude mcp add memory --scope user -- uvx halflife-mcp
+claude mcp add halflife --scope user -- uvx halflife-mcp
+```
+
+**VS Code** (`.vscode/mcp.json` in a workspace, or *MCP: Open User Configuration* for all
+workspaces):
+
+```json
+{
+  "servers": {
+    "halflife": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["halflife-mcp"]
+    }
+  }
+}
 ```
 
 **Claude Desktop** (Settings → Developer → Edit Config → `claude_desktop_config.json`), Cursor
-(`~/.cursor/mcp.json`) and most other clients use the same shape:
+(`~/.cursor/mcp.json`) and most other clients use this shape:
 
 ```json
 {
   "mcpServers": {
-    "memory": {
+    "halflife": {
       "command": "uvx",
       "args": ["halflife-mcp"]
     }
@@ -73,7 +98,7 @@ For clients that connect by URL instead of launching a command, run the server y
 
 ```bash
 uvx halflife-mcp serve --http  # http://127.0.0.1:8765/mcp
-claude mcp add --transport http memory http://127.0.0.1:8765/mcp  # e.g. Claude Code
+claude mcp add --transport http halflife http://127.0.0.1:8765/mcp  # e.g. Claude Code
 ```
 
 There is no authentication, so it listens on loopback only: other machines can't reach it.
@@ -98,6 +123,24 @@ the `vector` extra:
 This adds fastembed (ONNX, CPU only). The first start downloads a 65 MB model
 (`BAAI/bge-small-en-v1.5`); after that it runs offline. Existing memories are embedded
 automatically.
+
+## How it compares
+
+| | halflife-mcp | [server-memory](https://github.com/modelcontextprotocol/servers/tree/main/src/memory) | [mem0](https://github.com/mem0ai/mem0) | [Basic Memory](https://github.com/basicmachines-co/basic-memory) |
+|---|---|---|---|---|
+| Storage | Markdown files + SQLite index | one JSONL graph file | vector store (+ optional graph DB) | Markdown files + SQLite index |
+| Unused memories fade (half-life decay, reinforced on use) | yes | no | no | no |
+| Inferred memories hidden until confirmed | yes | no | no | no |
+| Corrections supersede and archive the old memory | yes | no | updates in place | edit the note |
+| Edit by hand, keep in git | yes | JSON lines | no | yes |
+| Refuses secrets on write | yes | no | no | no |
+| Needs an LLM API key | no | no | yes, to extract memories | no |
+| Telemetry | none | none | on by default (`MEM0_TELEMETRY=false`) | off by default |
+
+They aim at different jobs: server-memory is a minimal knowledge graph, mem0 is memory for
+apps at scale, and Basic Memory is a notes system you and the agent write together.
+halflife-mcp is for an agent's own working memory, where old or unconfirmed knowledge should
+lose weight on its own. Based on each project's docs as of December 2026; corrections welcome.
 
 ## Tools
 
