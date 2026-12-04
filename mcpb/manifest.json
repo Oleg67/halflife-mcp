@@ -1,0 +1,46 @@
+{
+  "manifest_version": "0.4",
+  "name": "halflife-mcp",
+  "display_name": "halflife memory",
+  "version": "0.1.6",
+  "description": "Long-term memory for Claude that forgets on purpose: local Markdown files, half-life decay.",
+  "long_description": "Gives Claude long-term memory across conversations, stored on your computer as plain Markdown files with a SQLite index. Five kinds: preferences, workflows, facts, past tasks and short-lived traces. Memories you use are reinforced; unused ones fade by half-life and are archived, never silently deleted. Inferred memories stay hidden until confirmed, a correction supersedes the old memory, and writes that look like secrets are refused. No account, no cloud, no telemetry.",
+  "author": {
+    "name": "Oleg67",
+    "url": "https://github.com/Oleg67"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Oleg67/halflife-mcp"
+  },
+  "homepage": "https://github.com/Oleg67/halflife-mcp",
+  "documentation": "https://github.com/Oleg67/halflife-mcp#readme",
+  "support": "https://github.com/Oleg67/halflife-mcp/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "uv",
+    "entry_point": "src/server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "src/server.py"]
+    }
+  },
+  "tools": [
+    {"name": "memory_brief", "description": "Start-of-task pack: top preferences and procedures, strongest facts, recent episodes"},
+    {"name": "memory_recall", "description": "Hybrid keyword + graph (+ optional vector) search over memories"},
+    {"name": "memory_remember", "description": "Store a memory; a near-duplicate reinforces the existing one"},
+    {"name": "memory_reinforce", "description": "Confirm a memory: confidence up, decay reset, provisional becomes active"},
+    {"name": "memory_forget", "description": "Permanently delete a memory"},
+    {"name": "memory_get", "description": "One memory in full"},
+    {"name": "memory_list", "description": "List memories of a scope"},
+    {"name": "memory_stats", "description": "Counts, data location, vector search status"}
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "linux", "win32"],
+    "runtimes": {
+      "python": ">=3.10"
+    }
+  },
+  "keywords": ["memory", "long-term-memory", "local-first", "markdown", "forgetting"],
+  "license": "Apache-2.0"
+}

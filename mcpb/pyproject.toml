@@ -1,0 +1,10 @@
+# Claude Desktop bundle: the host runs src/server.py with uv, which installs the pinned
+# halflife-mcp release from PyPI. The release workflow stamps the version from the tag.
+[project]
+name = "halflife-mcp-bundle"
+version = "0.1.6"
+requires-python = ">=3.10"
+dependencies = ["halflife-mcp==0.1.6"]
+
+[tool.uv]
+package = false

@@ -1,0 +1,39 @@
+# Builds the Claude Desktop bundle (halflife-mcp.mcpb) for a release and attaches it to the
+# GitHub release. The bundle pins the halflife-mcp version of the tag; uv installs it from
+# PyPI on first launch. Run by hand (workflow_dispatch) to rebuild it for an existing tag.
+name: Build Claude Desktop bundle
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.1.6"
+        required: true
+
+jobs:
+  mcpb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Stamp the release version into the bundle
+        run: |
+          version="${TAG#v}"
+          jq --arg v "$version" '.version = $v' mcpb/manifest.json > m.json && mv m.json mcpb/manifest.json
+          sed -i -E "s/^version = \".*\"/version = \"$version\"/; s/halflife-mcp==[0-9A-Za-z.]+/halflife-mcp==$version/" mcpb/pyproject.toml
+          grep -n "$version" mcpb/manifest.json mcpb/pyproject.toml
+      - run: npx -y @anthropic-ai/mcpb@2.1.2 validate mcpb/manifest.json
+      - run: npx -y @anthropic-ai/mcpb@2.1.2 pack mcpb halflife-mcp.mcpb
+      - run: gh release upload "$TAG" halflife-mcp.mcpb --clobber

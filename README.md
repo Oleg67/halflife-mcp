@@ -76,7 +76,12 @@ workspaces):
 }
 ```
 
-**Claude Desktop** (Settings → Developer → Edit Config → `claude_desktop_config.json`), Cursor
+**Claude Desktop, one click:** download
+[`halflife-mcp.mcpb`](https://github.com/Oleg67/halflife-mcp/releases/latest/download/halflife-mcp.mcpb)
+from the latest release and open it (or drag it into Settings → Extensions). If it doesn't
+start, install uv.
+
+**Claude Desktop, by hand** (Settings → Developer → Edit Config → `claude_desktop_config.json`), Cursor
 (`~/.cursor/mcp.json`) and most other clients use this shape:
 
 ```json
