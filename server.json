@@ -1,17 +1,17 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Oleg67/halflife-mcp",
-  "description": "Local long-term memory for AI agents: Markdown files, SQLite index, half-life decay.",
+  "description": "Local agent memory that forgets on purpose: half-life decay, Markdown files, SQLite index.",
   "repository": {
     "url": "https://github.com/Oleg67/halflife-mcp",
     "source": "github"
   },
-  "version": "0.1.5",
+  "version": "0.1.6",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "halflife-mcp",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "transport": {
         "type": "stdio"
       },
