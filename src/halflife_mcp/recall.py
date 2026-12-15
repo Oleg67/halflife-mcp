@@ -95,9 +95,27 @@ def _hit(row, score: float, signals: list[str], body_chars: int) -> dict:
             "relevance": round(score, 5), "signals": signals}
 
 
+def _annotate(store: Store, row, hit: dict, seen: dict[str, str] | None) -> dict:
+    """Add both sides of any correction, and, given the ids and digests already returned,
+    mark a repeat or a memory whose text changed since. The text always stays: the server
+    can't tell whether the client's context still holds it (compaction, /clear)."""
+    pairs = store.contradictions(dict(row), body_chars=200)
+    if pairs:
+        hit["contradictions"] = pairs
+    if seen is not None:
+        d = store.digest(row["description"], row["body"])
+        prev = seen.get(row["id"])
+        if prev == d:
+            hit["already_returned"] = True
+        elif prev:
+            hit["updated_since_returned"] = True
+        seen[row["id"]] = d
+    return hit
+
+
 def recall(store: Store, query: str, scope: str | None = None, k: int = 5,
            kinds: list[str] | None = None, include_provisional: bool = False,
-           body_chars: int = 600) -> list[dict]:
+           body_chars: int = 600, seen: dict[str, str] | None = None) -> list[dict]:
     query = query or ""
     q = list(dict.fromkeys(terms(query)))
     if len(q) < MIN_TERMS:
@@ -133,13 +151,14 @@ def recall(store: Store, query: str, scope: str | None = None, k: int = 5,
                     reverse=True)
     if ranked:
         ranked = [x for x in ranked if x[0] >= REL_CUTOFF * ranked[0][0]]
-    return [_hit(by_id[i], s, signals[i], body_chars) for s, i in ranked[:max(1, min(k, 20))]]
+    return [_annotate(store, by_id[i], _hit(by_id[i], s, signals[i], body_chars), seen)
+            for s, i in ranked[:max(1, min(k, 20))]]
 
 
 BRIEF_LIMITS = {"preference": 8, "procedural": 6, "fact": 5, "episodic": 3}
 
 
-def brief(store: Store, scope: str | None = None) -> dict:
+def brief(store: Store, scope: str | None = None, seen: dict[str, str] | None = None) -> dict:
     """What to know before starting: preferences and procedures always (they apply whatever
     the task), plus the strongest facts and the most recent episodes. Grouped, best first."""
     store.sync()
@@ -151,9 +170,11 @@ def brief(store: Store, scope: str | None = None) -> dict:
             (lambda r: decayed(r["kind"], r["confidence"], r["last_reinforced"]))
         top = sorted(rows, key=key, reverse=True)[:limit]
         if top:
-            out[kind] = [_hit(r, 0.0, [], 300) for r in top]
-            for h in out[kind]:
+            out[kind] = []
+            for r in top:
+                h = _hit(r, 0.0, [], 300)
                 h.pop("relevance")
                 h.pop("signals")
+                out[kind].append(_annotate(store, r, h, seen))
     provisional = len(store.rows(scopes, None, ("provisional",)))
     return {"scope": scope_key(scope), "memories": out, "provisional_pending": provisional}

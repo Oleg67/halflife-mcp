@@ -9,7 +9,8 @@ Layout under the data home (HALFLIFE_HOME, else a per-OS default):
     models/                               embedding model cache (only with the [vector] extra)
 
 A memory id is "<scope dir>/<name>". Scope is "global" or a project: an absolute path
-(normalized to its git root) or any short project name.
+(normalized to its git root) or any short project name. An archived copy is read (never
+indexed or recalled) as "<scope dir>/_archive/<name>".
 """
 
 from __future__ import annotations
@@ -238,6 +239,7 @@ class Store:
             "reinforced": _int(meta.get("reinforced")),
             "last_reinforced": meta.get("last_reinforced") or meta.get("created") or "",
             "created": meta.get("created", ""), "contradicts": meta.get("contradicts", ""),
+            "superseded_by": meta.get("superseded_by", ""),
             "source": meta.get("source", ""), "path": path,
             "graph": graph if isinstance(graph, dict) else {},
             "hash": hashlib.sha256((text + json.dumps(graph, sort_keys=True)).encode()).hexdigest(),
@@ -559,14 +561,109 @@ class Store:
         return {"id": mem_id, "deleted_files": len(removed)}
 
     def get(self, mem_id: str) -> dict:
-        path = self._path(mem_id)
+        """One memory in full, with both sides of any correction it is part of.
+        "<scope dir>/_archive/<name>" reads an archived copy."""
+        archived = "/_archive/" in (mem_id or "")
+        path = self._archived_path(mem_id) if archived else self._path(mem_id)
         if not os.path.exists(path):
-            raise MemoryError_(f"no such memory: {mem_id}")
-        rec = self._read(path)
+            copies = [] if archived else self._archived_ids(mem_id)
+            raise MemoryError_(f"no such memory: {mem_id}" +
+                               (f" (archived copies: {', '.join(copies)})" if copies else ""))
+        rec = self._read_any(path)
         rec["score"] = round(decayed(rec["kind"], rec["confidence"], rec["last_reinforced"]), 3)
+        pairs = self.contradictions(rec)
+        if pairs:
+            rec["contradictions"] = pairs
         for k in ("path", "hash"):
             rec.pop(k)
         return rec
+
+    @staticmethod
+    def digest(description: str, body: str) -> str:
+        """What the model saw of a memory: changes to bookkeeping (confidence, dates) don't
+        count, changes to the text do."""
+        return hashlib.sha256(f"{description}\n{body}".encode()).hexdigest()[:16]
+
+    def _archived_path(self, mem_id: str) -> str:
+        m = re.fullmatch(r"([A-Za-z0-9._-]+)/_archive/([A-Za-z0-9._-]+)", mem_id or "")
+        if not m or ".." in mem_id:
+            raise MemoryError_(f"bad memory id: {mem_id!r}")
+        return os.path.join(self.root, m[1], "_archive", m[2] + ".md")
+
+    def _archived_ids(self, mem_id: str) -> list[str]:
+        """Archived copies of a memory id: <name>.md, then <name>-2.md, ... (archiving never
+        overwrites, so one name can have several)."""
+        self._path(mem_id)                                            # validates the id
+        sd, name = mem_id.split("/", 1)
+        adir = os.path.join(self.root, sd, "_archive")
+        if not os.path.isdir(adir):
+            return []
+        pat = re.compile(re.escape(name) + r"(-\d+)?\.md")
+        return sorted(f"{sd}/_archive/{fn[:-3]}" for fn in os.listdir(adir) if pat.fullmatch(fn))
+
+    def _read_any(self, path: str) -> dict:
+        """_read, also for a file in _archive/ (its id, scope dir and graph live one level up)."""
+        rec = self._read(path)
+        adir = os.path.dirname(path)
+        if os.path.basename(adir) == "_archive":
+            sd = os.path.basename(os.path.dirname(adir))
+            rec.update(id=f"{sd}/_archive/{rec['name']}", scope_dir=sd, archived=True)
+            try:
+                with open(os.path.join(adir, "_graph", rec["name"] + ".json"),
+                          encoding="utf-8") as fh:
+                    graph = json.load(fh)
+                rec["graph"] = graph if isinstance(graph, dict) else {}
+            except (OSError, ValueError):
+                rec["graph"] = {}
+        return rec
+
+    def contradictions(self, rec: dict, body_chars: int = 300) -> list[dict]:
+        """Both sides of a correction, read-only: the memory this one replaced (archived) or
+        still challenges (when this one is provisional), the memory that replaced it, and
+        unconfirmed memories that challenge it. `rec` needs id, contradicts, superseded_by."""
+        out, shown = [], {rec["id"]}
+
+        def add(other: dict, relation: str) -> None:
+            if other["id"] in shown:
+                return
+            shown.add(other["id"])
+            body = other["body"] or ""
+            out.append({"relation": relation, "id": other["id"], "status": other["status"],
+                        "confidence": round(other["confidence"], 2),
+                        "date": other["last_reinforced"] or other["created"],
+                        "description": other["description"],
+                        "content": body if len(body) <= body_chars else body[:body_chars] + "…"})
+
+        def live(mem_id: str) -> str | None:
+            try:
+                path = self._path(mem_id)
+            except MemoryError_:
+                return None
+            return path if os.path.exists(path) else None
+
+        old_id = rec.get("contradicts") or ""
+        if old_id and live(old_id):                     # not retired yet: rec is unconfirmed
+            add(self._read(live(old_id)), "contradicts")
+        elif old_id:
+            try:
+                copies = self._archived_ids(old_id)
+            except MemoryError_:
+                copies = []
+            for aid in copies:
+                other = self._read_any(self._archived_path(aid))
+                if other["superseded_by"] == rec["id"]:
+                    add(other, "supersedes")
+                    break
+        new_id = rec.get("superseded_by") or ""
+        if new_id and live(new_id):
+            add(self._read(live(new_id)), "superseded_by")
+        with self._lock:
+            ids = [r[0] for r in self.db.execute(
+                "SELECT id FROM memories WHERE contradicts=?", (rec["id"],))]
+        for i in ids:
+            if live(i):
+                add(self._read(live(i)), "contradicted_by")
+        return out
 
     def maintain(self) -> dict:
         """Archive faded memories; delete traces past TRACE_TTL_DAYS."""

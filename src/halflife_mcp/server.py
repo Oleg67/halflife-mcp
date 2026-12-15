@@ -55,6 +55,12 @@ When to use:
 - When a memory turned out useful or was confirmed: memory_reinforce.
 - When a memory is wrong or outdated: memory_remember the correction with contradicts=<old id>
   (the old one is retired, not deleted).
+- A result with `contradictions` is part of a correction: it lists the other side (what it
+  replaced, what replaced it, or an unconfirmed challenge) with status and date. Use the
+  active side; mention the conflict if it matters for the task.
+- `already_returned`: this server gave you the same text earlier (it may have left your
+  context since, so the text is included again). `updated_since_returned`: the text changed
+  since you last saw it; use the new version, not the one you remember.
 - End of a substantive task: one kind=episodic memory: goal, what was done, decisions,
   open items. Pointers (paths, URLs) rather than copies.
 - When the user asks you to forget something: memory_forget (permanent).
@@ -63,13 +69,18 @@ are refused.
 """
 
 
-def create_server(get_store: Callable[[], Store]) -> MCPServer:
+def create_server(get_store: Callable[[], Store], track_returns: bool = False) -> MCPServer:
+    """track_returns: flag memories already returned by this process. Right for stdio (one
+    process per client session); wrong for HTTP, where one process serves every client."""
     mcp = MCPServer("halflife", instructions=INSTRUCTIONS)
     ro = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
                          open_world_hint=False)
     write = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
                             open_world_hint=False)
     maintained = False
+    # memory id -> digest of the text last returned to (or written by) the client. MCP has no
+    # stable per-connection session, so this is per process.
+    seen: dict[str, str] | None = {} if track_returns else None
 
     def write_store() -> Store:
         """The store for write tools. The first write runs maintenance (archive faded
@@ -86,7 +97,7 @@ def create_server(get_store: Callable[[], Store]) -> MCPServer:
         """What to know before starting work: the top preferences (up to 8) and procedures
         (6), the strongest facts (5) and the most recent episodes (3) for this scope (plus
         global). Bodies are clipped; use memory_get for a full memory."""
-        return _recall.brief(get_store(), scope)
+        return _recall.brief(get_store(), scope, seen)
 
     @mcp.tool(annotations=ro)
     def memory_recall(
@@ -102,8 +113,10 @@ def create_server(get_store: Callable[[], Store]) -> MCPServer:
         """Search memory with hybrid keyword + vector + graph ranking. `query`: a short
         description of the task or question (names of files, tools and projects help).
         `kinds` defaults to all except trace. Returns the best matches, best first, with the
-        signals that found them. Read-only."""
-        hits = _recall.recall(get_store(), query, scope, k, kinds, include_provisional)
+        signals that found them, and both sides of any correction (contradictions).
+        Read-only."""
+        hits = _recall.recall(get_store(), query, scope, k, kinds, include_provisional,
+                              seen=seen)
         return {"query": query, "scope": scope_key(scope), "results": hits}
 
     @mcp.tool(annotations=write)
@@ -142,8 +155,13 @@ def create_server(get_store: Callable[[], Store]) -> MCPServer:
         configures, fixed, caused, contradicts, supersedes, related_to, owns, prefers).
         source: where it came from (URL, file path). A near-duplicate reinforces the
         existing memory instead of creating a new one."""
-        return write_store().remember(kind, content, scope, description, name, confidence,
-                                      provisional, contradicts, entities, relations, source)
+        store = write_store()
+        out = store.remember(kind, content, scope, description, name, confidence,
+                             provisional, contradicts, entities, relations, source)
+        if out["action"] == "created" and seen is not None:    # the client wrote this text
+            rec = store.get(out["id"])
+            seen[rec["id"]] = store.digest(rec["description"], rec["body"])
+        return out
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False,
                                           idempotent_hint=False, open_world_hint=False))
@@ -161,10 +179,14 @@ def create_server(get_store: Callable[[], Store]) -> MCPServer:
 
     @mcp.tool(annotations=ro)
     def memory_get(id: MemoryId) -> dict[str, Any]:
-        """One memory in full: body, kind, status, confidence, decay strength, scope, source
-        and its entities and relations. Use after recall or brief when the clipped text is
-        not enough. Read-only."""
-        return get_store().get(id)
+        """One memory in full: body, kind, status, confidence, decay strength, scope, source,
+        its entities and relations, and both sides of any correction (contradictions). Use
+        after recall or brief when the clipped text is not enough. An id like
+        '<scope>/_archive/<name>' reads an archived (faded or superseded) memory. Read-only."""
+        rec = get_store().get(id)
+        if seen is not None:
+            seen[rec["id"]] = Store.digest(rec["description"], rec["body"])
+        return rec
 
     @mcp.tool(annotations=ro)
     def memory_list(
@@ -244,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if a.cmd in (None, "serve"):
         if not getattr(a, "http", False):
-            create_server(get_store).run("stdio")
+            create_server(get_store, track_returns=True).run("stdio")
             return 0
         if not _is_loopback(a.host) and not a.allow_network:
             print(f"refusing to listen on {a.host}: the HTTP mode has no authentication. "

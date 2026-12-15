@@ -350,6 +350,32 @@ async def test_mcp_read_tools_never_run_maintenance(tmp_path):
         assert not os.path.exists(p)
 
 
+@pytest.mark.anyio
+async def test_mcp_stdio_server_tracks_what_it_returned(tmp_path):
+    from mcp import Client
+
+    from halflife_mcp.server import create_server
+
+    st = Store(str(tmp_path), embedder=None)
+    old = st.remember("fact", "postgres listens on port 5433")
+    q = {"query": "which port does postgres listen on"}
+    async with Client(create_server(lambda: st, track_returns=True)) as client:
+        r = await client.call_tool("memory_remember", {
+            "kind": "fact", "content": "postgres moved to port 5544", "contradicts": old["id"]})
+        new_id = r.structured_content["id"]
+        [hit] = (await client.call_tool("memory_recall", q)).structured_content["results"]
+        assert hit["id"] == new_id and hit["already_returned"]   # it wrote this text itself
+        side = hit["contradictions"][0]
+        assert side["relation"] == "supersedes" and "5433" in side["content"]
+        arch = (await client.call_tool("memory_get", {"id": side["id"]})).structured_content
+        assert arch["status"] == "superseded"
+        assert "5544" in hit["content"]                          # text is always included
+    async with Client(create_server(lambda: st)) as client:       # HTTP mode: no tracking
+        for _ in range(2):
+            [hit] = (await client.call_tool("memory_recall", q)).structured_content["results"]
+            assert "already_returned" not in hit
+
+
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
@@ -399,5 +425,63 @@ def test_archiving_never_overwrites_an_archived_memory(store):
     with open(path, "w", encoding="utf-8") as fh:        # a hand-made file reusing the name
         fh.write("---\nname: cache\ndescription: \"second claim\"\nmetadata:\n  tier: semantic\n---\n\nbody\n")
     store.sync()
-    store.remember("fact", "replacement two for the cache claim", contradicts="global/cache")
+    two = store.remember("fact", "replacement two for the cache claim", contradicts="global/cache")
     assert files(store, "global/_archive") == ["cache-2.md", "cache.md"]
+    pair = store.get(two["id"])["contradictions"]                 # the right archived copy
+    assert [(p["relation"], p["id"]) for p in pair] == [("supersedes", "global/_archive/cache-2")]
+
+
+# ------------------------------------------------------------------ contradiction pairs
+def test_superseded_memory_stays_visible_from_both_sides(store):
+    old = store.remember("fact", "postgres listens on port 5433", scope="/tmp/proj-x")
+    new = store.remember("fact", "postgres moved to port 5544", scope="/tmp/proj-x",
+                         contradicts=old["id"])
+    sd, name = old["id"].split("/")
+    [side] = store.get(new["id"])["contradictions"]
+    assert (side["relation"], side["id"], side["status"]) == \
+        ("supersedes", f"{sd}/_archive/{name}", "superseded")
+    assert "5433" in side["content"] and side["date"]
+    arch = store.get(side["id"])                                  # archived copy is readable
+    assert arch["archived"] and arch["status"] == "superseded" and "5433" in arch["body"]
+    assert [(p["relation"], p["id"]) for p in arch["contradictions"]] == \
+        [("superseded_by", new["id"])]
+    with pytest.raises(MemoryError_, match="_archive/"):            # old id points to the copy
+        store.get(old["id"])
+    [hit] = recall(store, "which port does postgres listen on", scope="/tmp/proj-x")
+    assert hit["id"] == new["id"] and hit["contradictions"][0]["relation"] == "supersedes"
+
+
+def test_unconfirmed_challenge_shows_both_sides(store):
+    old = store.remember("fact", "deploys happen on fridays")
+    new = store.remember("fact", "deploys now happen on tuesdays", contradicts=old["id"],
+                         provisional=True)
+    assert [(p["relation"], p["id"], p["status"]) for p in store.get(old["id"])["contradictions"]] \
+        == [("contradicted_by", new["id"], "provisional")]
+    assert [(p["relation"], p["id"], p["status"]) for p in store.get(new["id"])["contradictions"]] \
+        == [("contradicts", old["id"], "active")]
+    [hit] = recall(store, "which day do deploys happen")             # provisional stays hidden
+    assert hit["id"] == old["id"] and hit["contradictions"][0]["id"] == new["id"]
+    store.reinforce(new["id"])                                     # confirmed: pair flips
+    assert store.get(new["id"])["contradictions"][0]["relation"] == "supersedes"
+
+
+def test_archived_ids_are_validated(store):
+    for bad in ("global/_archive/../x", "global/_archive/", "_archive/x"):
+        with pytest.raises(MemoryError_):
+            store.get(bad)
+
+
+def test_session_marks_repeats_and_changes(store):
+    m = store.remember("procedural", "deploy with make release after tagging")
+    seen = {}
+    first = recall(store, "how do I deploy a release", seen=seen)[0]
+    assert "content" in first and "already_returned" not in first
+    again = recall(store, "how do I deploy a release", seen=seen)[0]
+    assert again["already_returned"] and again["content"] == first["content"]  # text kept
+    assert brief(store, seen=seen)["memories"]["procedural"][0]["already_returned"]
+    path = os.path.join(store.root, m["id"] + ".md")               # edited by hand
+    text = open(path).read()
+    open(path, "w").write(text.replace("after tagging", "after tagging v*"))
+    changed = recall(store, "how do I deploy a release", seen=seen)[0]
+    assert changed["updated_since_returned"] and "v*" in changed["content"]
+    assert "already_returned" not in recall(store, "how do I deploy a release")[0]  # no session
