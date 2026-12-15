@@ -156,7 +156,18 @@ lose weight on its own. Based on each project's docs as of December 2026; correc
 | `memory_remember(kind, content, scope?, description?, provisional?, contradicts?, entities?, relations?, source?)` | Store a memory; a near-duplicate reinforces the existing one instead |
 | `memory_reinforce(id)` | A memory was confirmed or useful: confidence up, decay reset, provisional → active |
 | `memory_forget(id)` | Permanently delete (file, graph, archived copy, index) |
-| `memory_get(id)` / `memory_list(scope?, kind?, status?)` / `memory_stats()` | Inspect |
+| `memory_get(id)` / `memory_list(scope?, kind?, status?)` / `memory_stats()` | Inspect. `memory_get` also reads archived memories (`<scope>/_archive/<name>`) |
+
+**Corrections stay visible.** When a memory is part of a correction, recall, brief and get
+return the other side with it, with its status and date: the archived memory it replaced,
+the memory that replaced it, or an unconfirmed memory that challenges it. The agent sees
+what changed instead of only the latest claim, and you can ask it why it changed its mind.
+
+**Repeats and changes.** Over stdio, the server remembers what it already returned to the
+client. A result it returned before is flagged `already_returned`; one whose text changed
+since (for example, edited by hand) is flagged `updated_since_returned`, so the agent drops
+the old version. The text is always included, because the server can't tell whether the
+client still has it after compaction or `/clear`.
 
 The server sends the model instructions on when to use each tool. It should call brief and
 recall at the start of a task, remember preferences when you state them, write an episode at
