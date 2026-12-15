@@ -1,6 +1,6 @@
 [project]
 name = "halflife-mcp"
-version = "0.1.6"
+version = "0.1.7"
 description = "Long-term memory for AI agents that forgets on purpose: an MCP server with half-life decay and reinforcement, plain Markdown files and a local SQLite index (keyword, graph, optional vector)."
 readme = "README.md"
 license = "Apache-2.0"

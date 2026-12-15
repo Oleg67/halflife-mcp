@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "halflife-mcp",
   "display_name": "halflife memory",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Long-term memory for Claude that forgets on purpose: local Markdown files, half-life decay.",
   "long_description": "Gives Claude long-term memory across conversations, stored on your computer as plain Markdown files with a SQLite index. Five kinds: preferences, workflows, facts, past tasks and short-lived traces. Memories you use are reinforced; unused ones fade by half-life and are archived, never silently deleted. Inferred memories stay hidden until confirmed, a correction supersedes the old memory, and writes that look like secrets are refused. No account, no cloud, no telemetry.",
   "author": {
